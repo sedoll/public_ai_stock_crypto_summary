@@ -425,6 +425,14 @@ def split_heading(plain):
     return emoji, heading
 
 
+PARSER_VERSION = 2  # 요약 정리 방식이 바뀌면 올려서 예전 방식으로 저장된 글을 버립니다.
+
+
+def is_current(post):
+    """지금 정리 방식으로 만든 글인지 봅니다."""
+    return post.get("v", 0) >= PARSER_VERSION
+
+
 def parse_summary(lines):
     """요약 줄 목록을 제목, 출처, 섹션(제목+글머리표+항목), 한줄 요약으로 나눕니다.
 
@@ -609,6 +617,7 @@ def fetch_telegram_posts():
             post = parse_summary(lines)
             if not post["sections"] and not post["one_liner"]:
                 continue
+            post["v"] = PARSER_VERSION
             post["id"] = f"tg-{msg_id}"
             post["msg_id"] = msg_id
             post["url"] = f"https://t.me/{TELEGRAM_CHANNEL}/{msg_id}"
@@ -803,7 +812,7 @@ def merge_archive(out_dir, posts, news, digests, today):
     for date, day_posts in by_date.items():
         path = archive_dir / f"{date}.json"
         existing = load_json(path, {"date": date, "posts": [], "news": {}, "digests": {}})
-        merged = {p["id"]: p for p in existing.get("posts", [])}
+        merged = {p["id"]: p for p in existing.get("posts", []) if is_current(p)}
         for p in day_posts:
             merged[p["id"]] = p
         existing["posts"] = sorted(merged.values(), key=lambda p: p.get("published_at") or "", reverse=True)
@@ -824,6 +833,9 @@ def merge_archive(out_dir, posts, news, digests, today):
             f.unlink()
             continue
         day = load_json(f, {})
+        if any(not is_current(p) for p in day.get("posts", [])):
+            day["posts"] = [p for p in day["posts"] if is_current(p)]
+            save_json(f, day)
         counts = Counter(p.get("category") for p in day.get("posts", []))
         dates.append({"date": f.stem, "posts": sum(counts.values()), "by_category": dict(counts)})
     dates.sort(key=lambda d: d["date"], reverse=True)
@@ -853,7 +865,7 @@ def main():
     digests = build_digests(news, previous.get("digests", {}))
 
     # 최근 요약 글: 이번에 가져온 글 + 아카이브에 있던 최근 3일 글
-    recent = {p["id"]: p for p in previous.get("posts", [])}
+    recent = {p["id"]: p for p in previous.get("posts", []) if is_current(p)}
     for p in posts:
         recent[p["id"]] = p
     cutoff = (now_kst() - timedelta(days=3)).strftime("%Y-%m-%d")

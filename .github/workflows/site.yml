@@ -1,0 +1,81 @@
+# 매시간 지표·요약·뉴스를 모아 GitHub Pages 뉴스 사이트를 새로 배포합니다.
+name: 뉴스 사이트 업데이트
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/**"
+      - ".github/workflows/site.yml"
+  schedule:
+    - cron: "7 * * * *" # 매시간 7분 (UTC 기준, 한국 시간도 매시간)
+  workflow_dispatch:
+
+permissions:
+  contents: write # 아카이브(site-data 브랜치) 저장
+  pages: write
+  id-token: write
+
+concurrency:
+  group: news-site
+  cancel-in-progress: false
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: 이전 데이터(site-data 브랜치) 가져오기
+        run: |
+          mkdir -p public/data
+          if git ls-remote --exit-code --heads origin site-data >/dev/null 2>&1; then
+            git fetch --depth=1 origin site-data
+            git archive FETCH_HEAD | tar -x -C public/data
+          fi
+          ls -la public/data
+
+      - name: Python 준비
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 지표·요약·뉴스 수집
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python scripts/build_data.py --out public
+
+      - name: 데이터 아카이브 저장
+        run: |
+          cd public/data
+          git init -q -b site-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "data: $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST')"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" site-data
+          rm -rf .git
+
+      - name: 사이트 파일 합치기
+        run: |
+          cp -r site/. public/
+          touch public/.nojekyll
+
+      - name: Pages 설정
+        uses: actions/configure-pages@v5
+
+      - name: Pages 업로드
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+      - name: Pages 배포
+        id: deployment
+        uses: actions/deploy-pages@v4

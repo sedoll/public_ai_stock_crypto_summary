@@ -1,7 +1,7 @@
 # 뉴스 사이트에 쓸 시장 지표, 텔레그램 AI 요약, 분야별 뉴스를 모아 JSON으로 저장합니다.
 """사용법: python scripts/build_data.py --out public
 
-- 시장 지표: Yahoo Finance 차트 API, CoinGecko, Upbit, alternative.me(공포·탐욕 지수)
+- 시장 지표: 네이버 증권(예비: Yahoo Finance), CoinGecko, Upbit, alternative.me(공포·탐욕 지수)
 - AI 요약: 봇이 발행하는 텔레그램 공개 채널(t.me/s/...) 미리보기 페이지
 - 분야별 뉴스: 연합뉴스 RSS(실패 시 Google 뉴스 RSS)
 - GEMINI_API_KEY 환경 변수가 있으면 분야별 뉴스를 AI로 한 번 더 요약합니다.
@@ -45,20 +45,20 @@ CATEGORIES = [
     {"id": "politics_world", "name": "국제 정치", "emoji": "🌍"},
 ]
 
-YAHOO_SYMBOLS = [
-    # (id, 이름, 심볼, 그룹, 단위)
-    ("kospi", "코스피", "^KS11", "index", ""),
-    ("kosdaq", "코스닥", "^KQ11", "index", ""),
-    ("sp500", "S&P 500", "^GSPC", "index", ""),
-    ("nasdaq", "나스닥", "^IXIC", "index", ""),
-    ("dow", "다우존스", "^DJI", "index", ""),
-    ("nikkei", "닛케이 225", "^N225", "index", ""),
-    ("usdkrw", "원/달러", "KRW=X", "macro", "원"),
-    ("us10y", "미 국채 10년", "^TNX", "macro", "%"),
-    ("vix", "VIX 변동성", "^VIX", "macro", ""),
-    ("gold", "금 (온스)", "GC=F", "macro", "$"),
-    ("wti", "WTI 유가", "CL=F", "macro", "$"),
-    ("dxy", "달러 인덱스", "DX-Y.NYB", "macro", ""),
+MARKET_SYMBOLS = [
+    # (id, 이름, 네이버 증권 경로, Yahoo 심볼(예비), 그룹, 단위)
+    ("kospi", "코스피", "m:index/KOSPI", "^KS11", "index", ""),
+    ("kosdaq", "코스닥", "m:index/KOSDAQ", "^KQ11", "index", ""),
+    ("sp500", "S&P 500", "w:index/.INX", "^GSPC", "index", ""),
+    ("nasdaq", "나스닥", "w:index/.IXIC", "^IXIC", "index", ""),
+    ("dow", "다우존스", "w:index/.DJI", "^DJI", "index", ""),
+    ("nikkei", "닛케이 225", "w:index/.N225", "^N225", "index", ""),
+    ("usdkrw", "원/달러", "w:marketindex/exchange/FX_USDKRW", "KRW=X", "macro", "원"),
+    ("us10y", "미 국채 10년", "w:marketindex/bond/US10YT=RR", "^TNX", "macro", "%"),
+    ("vix", "VIX 변동성", "w:index/.VIX", "^VIX", "macro", ""),
+    ("gold", "금 (온스)", "w:marketindex/metals/GCcv1", "GC=F", "macro", "$"),
+    ("wti", "WTI 유가", "w:marketindex/energy/CLcv1", "CL=F", "macro", "$"),
+    ("dxy", "달러 인덱스", "w:marketindex/exchange/.DXY", "DX-Y.NYB", "macro", ""),
 ]
 
 COINS = [
@@ -194,23 +194,100 @@ def fetch_yahoo(symbol):
     }
 
 
+def to_float(value):
+    """'5,064.32' 같은 문자열을 숫자로 바꿉니다."""
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace(",", "").replace("+", "").strip())
+    except ValueError:
+        return None
+
+
+def fetch_naver(path):
+    """네이버 증권 API에서 최근 일별 시세(최대 60일)와 전일 대비 등락을 가져옵니다."""
+    host, rest = path.split(":", 1)
+    if host == "m":
+        base = f"https://m.stock.naver.com/api/{rest}/price"
+    elif rest.startswith("marketindex/"):
+        base = f"https://api.stock.naver.com/{rest}/prices"
+    else:
+        base = f"https://api.stock.naver.com/{rest}/price"
+    rows = None
+    last_exc = None
+    for size in (60, 30, 10):
+        try:
+            rows = http_json(f"{base}?page=1&pageSize={size}")
+            if isinstance(rows, list) and rows:
+                break
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            rows = None
+    if not rows:
+        raise last_exc or ValueError("빈 응답")
+    series = []
+    for row in reversed(rows):
+        close = to_float(row.get("closePrice"))
+        day = str(row.get("localTradedAt") or "")[:10]
+        if close is None or not day:
+            continue
+        if series and series[-1][0] == day:
+            series[-1] = [day, close]
+        else:
+            series.append([day, close])
+    if len(series) < 2:
+        raise ValueError("시세 데이터가 부족합니다")
+    latest = rows[0]
+    price = series[-1][1]
+    change = to_float(latest.get("compareToPreviousClosePrice") or latest.get("fluctuations"))
+    pct = to_float(latest.get("fluctuationsRatio"))
+    prev = series[-2][1]
+    if change is None:
+        change = price - prev
+    else:
+        prev = price - change
+    if pct is None:
+        pct = change / prev * 100 if prev else 0
+    return {
+        "price": round(price, 4),
+        "prev": round(prev, 4),
+        "change": round(change, 4),
+        "change_pct": round(pct, 2),
+        "series": series,
+        "as_of": latest.get("localTradedAt"),
+    }
+
+
 def fetch_markets(previous):
-    """주가지수, 환율, 금리, 원자재 지표를 모읍니다. 실패한 항목은 이전 값을 씁니다."""
+    """주가지수, 환율, 금리, 원자재 지표를 모읍니다. 네이버 → Yahoo → 이전 값 순서로 씁니다."""
     prev_map = {item["id"]: item for item in previous.get("items", [])}
     items = []
-    for item_id, name, symbol, group, unit in YAHOO_SYMBOLS:
-        base = {"id": item_id, "name": name, "symbol": symbol, "group": group, "unit": unit}
+    yahoo_blocked = False
+    for item_id, name, naver_path, symbol, group, unit in MARKET_SYMBOLS:
+        base = {"id": item_id, "name": name, "group": group, "unit": unit}
+        data = None
         try:
-            base.update(fetch_yahoo(symbol))
-            base["stale"] = False
+            data = fetch_naver(naver_path)
+            data["source"] = "naver"
         except Exception as exc:  # noqa: BLE001
-            log(f"[market] {symbol} 실패: {exc}")
-            if item_id in prev_map:
-                base = dict(prev_map[item_id], stale=True)
-            else:
-                continue
+            log(f"[market] 네이버 {naver_path} 실패: {exc}")
+            if not yahoo_blocked:
+                try:
+                    data = fetch_yahoo(symbol)
+                    data["source"] = "yahoo"
+                except Exception as exc2:  # noqa: BLE001
+                    log(f"[market] Yahoo {symbol} 실패: {exc2}")
+                    yahoo_blocked = "429" in str(exc2)
+        if data:
+            base.update(data)
+            base["stale"] = False
+        elif item_id in prev_map:
+            base = dict(prev_map[item_id], stale=True)
+        else:
+            continue
         items.append(base)
-        time.sleep(0.4)
+        time.sleep(0.3)
+    log(f"[market] 지표 {len(items)}개")
     return {"items": items}
 
 

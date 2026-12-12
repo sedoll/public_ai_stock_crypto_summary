@@ -2,7 +2,6 @@
 
 ## Links
 
-- 뉴스 사이트: https://sedoll.github.io/public_ai_stock_crypto_summary/
 - Telegram: https://t.me/ai_stock_crypto_summary_news
 - Threads: https://www.threads.com/@ai_stock_crypto_summary_news?hl=ko
 - Instargram: https://www.instagram.com/ai_stock_crypto_summary_news/
@@ -79,15 +78,3 @@ Threads는 일반 본문 길이에 제한이 있어 긴 요약을 그대로 올�
 
 - 수집 대상과 발행 옵션을 DB에서 관리하도록 바꿨습니다.
 - 채널별로 Telegram 또는 Threads 발행 여부를 선택할 수 있게 구성했습니다.
-
-## 뉴스 사이트 (GitHub Pages)
-
-`site/`의 정적 페이지와 `scripts/build_data.py`가 만드는 JSON으로 동작합니다. `.github/workflows/site.yml`이 매시간 실행됩니다.
-
-- 시장 지표: 코스피·코스닥·S&P 500·나스닥·다우·닛케이, 원/달러·미 국채 10년·달러 인덱스·금·WTI·VIX (네이버 증권)
-- 코인: 비트코인·이더리움·리플·솔라나·도지 시세, 7일 추이, 업비트 김치 프리미엄, 공포·탐욕 지수
-- AI 요약: 텔레그램 공개 채널에 발행된 요약을 섹션·수치·한줄 요약으로 나눠 표시
-- 분야별 뉴스: 경제, 국내 이슈, 국내 정치, 국제 정치 (연합뉴스·Google 뉴스 RSS), 키워드 그래프
-- 날짜별 기록은 `site-data` 브랜치에 60일간 보관
-
-선택 설정: 저장소 Secrets에 `GEMINI_API_KEY`를 넣으면 분야별 뉴스도 AI가 요약합니다. 모델은 Variables의 `GEMINI_MODEL`(기본 `gemma-4-31b-it`)로 바꿀 수 있습니다.

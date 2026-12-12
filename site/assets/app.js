@@ -358,7 +358,9 @@
     var top = el("div", { class: "post-top" });
     top.innerHTML =
       "<div><h3>" + esc(post.title || "AI 요약") + '</h3><div class="meta"><span class="cat-chip">' + esc(CAT_NAMES[post.category] || "") + "</span><span>" +
-      esc(fmtDateTime(post.published_at)) + "</span>" + (post.chars ? "<span>" + Math.max(1, Math.round(post.chars / 500)) + "분 읽기</span>" : "") + "</div></div>";
+      esc(fmtDateTime(post.published_at)) + "</span>" + (post.source_name ? "<span>" + esc(post.source_name) + "</span>" : "") +
+      (post.as_of ? "<span>기준 " + esc(post.as_of) + "</span>" : "") +
+      (post.chars ? "<span>" + Math.max(1, Math.round(post.chars / 500)) + "분 읽기</span>" : "") + "</div></div>";
     c.appendChild(top);
     if (post.one_liner) c.appendChild(el("p", { class: "one-liner" }, highlight(post.one_liner)));
     if (post.figures && post.figures.length) {
@@ -370,8 +372,22 @@
       var d = el("details", { class: "sec" });
       if (i === 0) d.open = true;
       var items = (sec.bullets || []).concat(sec.text || []);
-      d.innerHTML = "<summary>" + esc((sec.emoji ? sec.emoji + " " : "") + (sec.heading || "내용")) + ' <span class="count">' + items.length + "</span></summary>";
-      var isTickers = /종목|코인\/프로젝트|코인|프로젝트/.test(sec.heading || "") && sec.bullets.every(function (b) { return /[:：]/.test(b); });
+      var kv = sec.kv || [];
+      if (sec.item) { if (i < 3) d.open = true; }
+      d.innerHTML = "<summary>" + esc((sec.emoji ? sec.emoji + " " : "") + (sec.heading || "내용")) +
+        (sec.item ? "" : ' <span class="count">' + items.length + "</span>") + "</summary>";
+      if (kv.length) {
+        var dl = el("dl", { class: "kv" });
+        kv.forEach(function (pair) {
+          dl.appendChild(el("dt", null, esc(pair[0])));
+          dl.appendChild(el("dd", null, highlight(pair[1].replace(/\s*\|\s*/g, " · "))));
+        });
+        d.appendChild(dl);
+      }
+      if (sec.url && /^https:\/\//.test(sec.url)) {
+        d.appendChild(el("a", { class: "src-link", href: sec.url, target: "_blank", rel: "noopener" }, "원문 보기 ↗"));
+      }
+      var isTickers = /종목|코인\/프로젝트|코인|프로젝트/.test(sec.heading || "") && (sec.bullets || []).length > 0 && sec.bullets.every(function (b) { return /[:：]/.test(b); });
       if (isTickers) {
         var chips = el("div", { class: "chips" });
         sec.bullets.forEach(function (b) {
@@ -380,13 +396,21 @@
         });
         d.appendChild(chips);
       }
-      var ul = el("ul", { class: "bullets" });
-      items.forEach(function (b) { ul.appendChild(el("li", null, highlight(b))); });
-      d.appendChild(ul);
+      if (items.length) {
+        var ul = el("ul", { class: "bullets" });
+        items.forEach(function (b) { ul.appendChild(el("li", null, highlight(b))); });
+        d.appendChild(ul);
+      }
       c.appendChild(d);
     });
     var foot = el("div", { class: "post-foot" });
-    foot.innerHTML = "<span>AI 요약 · 원문과 다를 수 있음</span>" + (post.url ? '<a href="' + esc(post.url) + '" target="_blank" rel="noopener">텔레그램에서 보기 ↗</a>' : "");
+    var isAi = (post.sections || []).some(function (x) { return !x.item; });
+    var links = "";
+    if (post.source_url && /^https:\/\//.test(post.source_url)) {
+      links += '<a href="' + esc(post.source_url) + '" target="_blank" rel="noopener">' + (/youtube\.com|youtu\.be/.test(post.source_url) ? "영상 보기" : "원본 보기") + " ↗</a>";
+    }
+    if (post.url) links += '<a href="' + esc(post.url) + '" target="_blank" rel="noopener">텔레그램 ↗</a>';
+    foot.innerHTML = "<span>" + (isAi ? "AI 요약 · 원문과 다를 수 있음" : "공시 정리 · 투자 권유 아님") + "</span><span class=\"links\">" + links + "</span>";
     c.appendChild(foot);
     return c;
   }

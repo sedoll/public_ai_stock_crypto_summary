@@ -373,7 +373,7 @@ MSG_RE = re.compile(
     re.S,
 )
 POST_RE = re.compile(r'data-post="([^"/]+)/(\d+)"')
-TEXT_RE = re.compile(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', re.S)
+TEXT_RE = re.compile(r'<div class="tgme_widget_message_text js-message_text[^"]*"[^>]*>(.*?)</div>', re.S)
 EMOJI_RE = re.compile(r'<(i|tg-emoji)[^>]*class="emoji"[^>]*>(.*?)</\1>', re.S)
 TIME_RE = re.compile(r'<time[^>]*datetime="([^"]+)"')
 BOLD_LINE_RE = re.compile(r"^\s*<b>(.*?)</b>\s*$", re.S)
@@ -469,7 +469,11 @@ def parse_summary(lines):
             post["date_label"] = plain.lstrip("📅").strip()
             continue
         if plain.startswith("📺"):
-            post["source_name"] = post["source_name"] or plain.lstrip("📺").strip()
+            channel = plain.lstrip("📺").strip()
+            if post["source_name"] and post["source_name"] != channel and not post["title"]:
+                post["title"] = post["source_name"]
+                seen_title.add(post["source_name"])
+            post["source_name"] = channel
             continue
         if "투자 권유가 아닙니다" in plain or plain.startswith("본 콘텐츠는") or plain.startswith("※"):
             continue

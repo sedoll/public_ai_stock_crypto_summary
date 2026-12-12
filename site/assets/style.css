@@ -270,3 +270,8 @@ mark.n.down { color: var(--down); }
 @media (prefers-reduced-motion: no-preference) {
   .card { transition: border-color 0.15s ease; }
 }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 4px; font-size: 14px; }
+dl.kv dt { color: var(--text-muted); font-weight: 600; }
+dl.kv dd { margin: 0; word-break: break-word; }
+.src-link { display: inline-block; font-size: 13px; margin: 2px 0 4px; }
+.post-foot .links { display: flex; gap: 12px; flex-wrap: wrap; }

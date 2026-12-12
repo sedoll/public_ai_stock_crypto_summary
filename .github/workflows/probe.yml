@@ -1,0 +1,27 @@
+# 임시: 시세 API 응답 확인용 (확인 후 삭제)
+name: probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+          for u in \
+            "https://query2.finance.yahoo.com/v8/finance/chart/%5EKS11?range=5d&interval=1d" \
+            "https://stooq.com/q/d/l/?s=%5Espx&i=d" \
+            "https://stooq.com/q/l/?s=%5Espx&f=sd2t2ohlc&h&e=csv" \
+            "https://m.stock.naver.com/api/index/KOSPI/price?pageSize=3&page=1" \
+            "https://m.stock.naver.com/api/index/KOSPI/basic" \
+            "https://api.stock.naver.com/index/.INX/price?pageSize=3&page=1" \
+            "https://api.stock.naver.com/index/.INX/basic" \
+            "https://m.stock.naver.com/front-api/marketIndex/prices?category=exchange&reutersCode=FX_USDKRW&page=1&pageSize=3" \
+            "https://m.stock.naver.com/front-api/marketIndex/prices?category=energy&reutersCode=CLcv1&page=1&pageSize=3" \
+            "https://m.stock.naver.com/front-api/marketIndex/prices?category=metals&reutersCode=GCcv1&page=1&pageSize=3" \
+            "https://api.stock.naver.com/marketindex/bond/US10YT=RR/prices?page=1&pageSize=3" \
+            "https://api.frankfurter.app/latest?from=USD&to=KRW" \
+            "https://api.nasdaq.com/api/quote/SPX/chart?assetclass=index" ; do
+            echo "=== $u"
+            curl -sS -m 20 -A "$UA" -o /tmp/out -w "HTTP %{http_code}\n" "$u" || true
+            head -c 400 /tmp/out; echo
+          done

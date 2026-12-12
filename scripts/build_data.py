@@ -13,6 +13,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 import sys
 import time
 import urllib.parse
@@ -397,10 +398,44 @@ def strip_tags(text):
     return re.sub(r"\s+", " ", re.sub(r"</?b>", "", text)).strip()
 
 
+HEADING_WORDS = ("핵심", "종목", "코인", "프로젝트", "지역별", "세부", "포인트", "주의", "루머", "분위기", "관점", "요약", "이슈", "뉴스", "전망", "흐름", "리스크", "일정", "내용", "체크")
+KV_RE = re.compile(r"^([가-힣A-Za-z][가-힣A-Za-z0-9 /]{0,9})\s*[:：]\s*(.+)$")
+ITEM_RE = re.compile(r"^(\d{1,2})\.\s+(\S.{0,48})$")
+URL_RE = re.compile(r"^https://\S+$")
+
+
+def is_emoji_start(text):
+    """줄이 이모지(그림 문자)로 시작하는지 봅니다."""
+    if not text:
+        return False
+    ch = text[0]
+    return ord(ch) >= 0x2190 and unicodedata.category(ch) in ("So", "Sk", "Sm") or 0x1F000 <= ord(ch) <= 0x1FAFF
+
+
+def split_heading(plain):
+    """'🔥 핵심 이슈' 같은 섹션 제목이면 (이모지, 제목)을, 아니면 None을 돌려줍니다."""
+    if not is_emoji_start(plain) or len(plain) > 32:
+        return None
+    m = re.match(r"^(\S+?)\s*([가-힣A-Za-z].*)$", plain)
+    if not m:
+        return None
+    emoji, heading = m.group(1), m.group(2).strip()
+    if heading.endswith((".", "다", "요")) or len(heading) > 24:
+        return None
+    return emoji, heading
+
+
 def parse_summary(lines):
-    """요약 줄 목록을 제목, 날짜, 섹션(제목+글머리표), 한줄 요약으로 나눕니다."""
-    post = {"title": "", "date_label": "", "sections": [], "one_liner": ""}
+    """요약 줄 목록을 제목, 출처, 섹션(제목+글머리표+항목), 한줄 요약으로 나눕니다.
+
+    실제 채널 글은 '채널명 / 채널 이름 / 날짜 AI 요약 / 📅 날짜 / 이름 요약 / 🔥 핵심 이슈 / • ...'
+    처럼 굵은 글씨 없이 줄 단위로 오고, 공시 글은 '1. 회사 · 종류'와 '공시: ...' 같은 줄로 옵니다.
+    """
+    post = {"title": "", "date_label": "", "sections": [], "one_liner": "", "source_name": "",
+            "source_url": "", "as_of": "", "tags": []}
     current = None
+    expect = None
+    seen_title = set()
     for line in lines:
         bold = BOLD_LINE_RE.match(line)
         plain = strip_tags(line)
@@ -408,33 +443,89 @@ def parse_summary(lines):
             continue
         if "n8n" in plain and ("자동" in plain or "Automated" in plain or "sent" in plain.lower()):
             continue
-        if bold:
-            if plain.startswith("📅"):
-                post["date_label"] = plain.lstrip("📅").strip()
+        if expect:
+            target, expect = expect, None
+            if target == "source_name" and not URL_RE.match(plain):
+                post["source_name"] = plain
                 continue
-            if not post["title"] and not post["sections"] and current is None:
-                post["title"] = plain
+            if target == "url" and URL_RE.match(plain):
+                post["source_url"] = plain
                 continue
+        if plain in ("채널명", "채널 명"):
+            expect = "source_name"
+            continue
+        if plain in ("원본 주소", "원문 주소", "영상 URL:", "영상 URL", "원본"):
+            expect = "url"
+            continue
+        if URL_RE.match(plain):
+            if current is not None and not current.get("url"):
+                current["url"] = plain
+            elif not post["source_url"]:
+                post["source_url"] = plain
+            continue
+        if re.match(r"^\d{4}-\d{2}-\d{2}\s*AI\s*요약$", plain) or plain.startswith("채널:"):
+            continue
+        if plain.startswith("📅"):
+            post["date_label"] = plain.lstrip("📅").strip()
+            continue
+        if plain.startswith("📺"):
+            post["source_name"] = post["source_name"] or plain.lstrip("📺").strip()
+            continue
+        if "투자 권유가 아닙니다" in plain or plain.startswith("본 콘텐츠는") or plain.startswith("※"):
+            continue
+        if all(tok.startswith("#") for tok in plain.split()):
+            post["tags"].extend(tok.lstrip("#") for tok in plain.split())
+            continue
+        if plain.startswith("기준:") and not post["sections"]:
+            post["as_of"] = plain.split(":", 1)[1].strip()
+            continue
+        if post["source_name"] and plain in (post["source_name"], post["source_name"] + " 요약"):
+            continue
+        if plain in seen_title:
+            continue
+        heading = split_heading(plain)
+        if heading is None and bold and post["title"]:
             m = re.match(r"^([^\w\s(\[]{1,3})\s*(.+)$", plain)
-            emoji, heading = (m.group(1), m.group(2)) if m else ("", plain)
-            current = {"emoji": emoji.strip(), "heading": heading.strip(), "bullets": [], "text": []}
+            heading = (m.group(1).strip(), m.group(2).strip()) if m else ("", plain)
+        if heading:
+            current = {"emoji": heading[0], "heading": heading[1], "bullets": [], "text": [], "kv": []}
             post["sections"].append(current)
             continue
-        if current is None:
-            if not post["title"]:
-                post["title"] = plain
-                continue
-            current = {"emoji": "", "heading": "", "bullets": [], "text": []}
+        item = ITEM_RE.match(plain)
+        if item and ("·" in plain or "(" in plain):
+            current = {"emoji": "", "heading": item.group(2).strip(), "bullets": [], "text": [], "kv": [], "item": True}
             post["sections"].append(current)
-        if re.match(r"^[•\-·▪●◦]\s*", plain):
-            current["bullets"].append(re.sub(r"^[•\-·▪●◦]\s*", "", plain))
+            continue
+        is_bullet = bool(re.match(r"^[•\-·▪●◦]\s*", plain))
+        body = re.sub(r"^[•\-·▪●◦]\s*", "", plain)
+        if current is None and not is_bullet and not post["title"]:
+            post["title"] = plain
+            seen_title.add(plain)
+            continue
+        if current is None:
+            current = {"emoji": "", "heading": "", "bullets": [], "text": [], "kv": []}
+            post["sections"].append(current)
+        kv = KV_RE.match(body)
+        if current.get("item") and kv:
+            key, value = kv.group(1).strip(), kv.group(2).strip()
+            if key in ("원문", "링크", "URL") and URL_RE.match(value):
+                current["url"] = value
+            else:
+                current["kv"].append([key, value])
+            continue
+        if is_bullet:
+            current["bullets"].append(body)
         else:
-            current["text"].append(plain)
+            current["text"].append(body)
     for sec in list(post["sections"]):
         if "한줄" in sec["heading"] or "한 줄" in sec["heading"]:
             post["one_liner"] = " ".join(sec["text"] + sec["bullets"]).strip()
             post["sections"].remove(sec)
-    if post["title"].endswith(" 요약"):
+        elif not (sec["bullets"] or sec["text"] or sec["kv"]):
+            post["sections"].remove(sec)
+    if not post["title"]:
+        post["title"] = (post["source_name"] + " 요약") if post["source_name"] else ""
+    elif post["title"].endswith(" 요약") and not post["source_name"]:
         post["source_name"] = post["title"][:-3].strip()
     return post
 
@@ -512,7 +603,7 @@ def fetch_telegram_posts():
                 except ValueError:
                     published = None
             post = parse_summary(lines)
-            if not post["sections"] and len(full_text) < 80:
+            if not post["sections"] and not post["one_liner"]:
                 continue
             post["id"] = f"tg-{msg_id}"
             post["msg_id"] = msg_id
